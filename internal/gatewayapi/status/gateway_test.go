@@ -381,11 +381,165 @@ func TestUpdateGatewayStatusProgrammedCondition(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "LoadBalancer svc with externalIPs only (no LB ingress)",
+			args: args{
+				gw: &gwapiv1.Gateway{},
+				svc: &corev1.Service{
+					Spec: corev1.ServiceSpec{
+						Type:        corev1.ServiceTypeLoadBalancer,
+						ExternalIPs: []string{"10.19.0.11"},
+					},
+				},
+				deployment: &appsv1.Deployment{
+					Status: appsv1.DeploymentStatus{
+						AvailableReplicas: 1,
+						Replicas:          1,
+					},
+				},
+			},
+			wantAddresses: []gwapiv1.GatewayStatusAddress{
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "10.19.0.11",
+				},
+			},
+		},
+		{
+			name: "LoadBalancer svc with both LB ingress and externalIPs",
+			args: args{
+				gw: &gwapiv1.Gateway{},
+				svc: &corev1.Service{
+					Spec: corev1.ServiceSpec{
+						Type:        corev1.ServiceTypeLoadBalancer,
+						ExternalIPs: []string{"10.19.0.11", "1.2.3.4"},
+					},
+					Status: corev1.ServiceStatus{
+						LoadBalancer: corev1.LoadBalancerStatus{
+							Ingress: []corev1.LoadBalancerIngress{
+								{IP: "1.2.3.4"},
+							},
+						},
+					},
+				},
+			},
+			wantAddresses: []gwapiv1.GatewayStatusAddress{
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "1.2.3.4",
+				},
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "10.19.0.11",
+				},
+			},
+		},
+		{
+			name: "ClusterIP svc with externalIPs",
+			args: args{
+				gw: &gwapiv1.Gateway{},
+				svc: &corev1.Service{
+					Spec: corev1.ServiceSpec{
+						Type:        corev1.ServiceTypeClusterIP,
+						ClusterIPs:  []string{"10.96.0.1"},
+						ExternalIPs: []string{"10.19.0.11"},
+					},
+				},
+			},
+			wantAddresses: []gwapiv1.GatewayStatusAddress{
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "10.96.0.1",
+				},
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "10.19.0.11",
+				},
+			},
+		},
+		{
+			name: "NodePort svc with externalIPs",
+			args: args{
+				gw: &gwapiv1.Gateway{},
+				nodeAddresses: NodeAddresses{
+					IPv4: []string{"192.168.0.1"},
+				},
+				svc: &corev1.Service{
+					Spec: corev1.ServiceSpec{
+						Type:        corev1.ServiceTypeNodePort,
+						ExternalIPs: []string{"10.19.0.11"},
+						IPFamilies:  []corev1.IPFamily{corev1.IPv4Protocol},
+					},
+				},
+			},
+			wantAddresses: []gwapiv1.GatewayStatusAddress{
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "192.168.0.1",
+				},
+				{
+					Type:  new(gwapiv1.IPAddressType),
+					Value: "10.19.0.11",
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			UpdateGatewayStatusProgrammedCondition(tt.args.gw, tt.args.svc, tt.args.deployment, tt.args.nodeAddresses)
 			assert.True(t, reflect.DeepEqual(tt.wantAddresses, tt.args.gw.Status.Addresses))
+		})
+	}
+}
+
+func TestDedupAppend(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing []string
+		extra    []string
+		want     []string
+	}{
+		{
+			name:     "empty inputs",
+			existing: []string{},
+			extra:    []string{},
+			want:     []string{},
+		},
+		{
+			name:     "nil extra",
+			existing: []string{"1.2.3.4"},
+			extra:    nil,
+			want:     []string{"1.2.3.4"},
+		},
+		{
+			name:     "all duplicates",
+			existing: []string{"1.2.3.4", "5.6.7.8"},
+			extra:    []string{"1.2.3.4", "5.6.7.8"},
+			want:     []string{"1.2.3.4", "5.6.7.8"},
+		},
+		{
+			name:     "mixed duplicates preserving order",
+			existing: []string{"1.2.3.4"},
+			extra:    []string{"5.6.7.8", "1.2.3.4", "9.10.11.12"},
+			want:     []string{"1.2.3.4", "5.6.7.8", "9.10.11.12"},
+		},
+		{
+			name:     "filters empty strings",
+			existing: []string{"1.2.3.4", ""},
+			extra:    []string{"", "5.6.7.8", ""},
+			want:     []string{"1.2.3.4", "5.6.7.8"},
+		},
+		{
+			name:     "no existing",
+			existing: []string{},
+			extra:    []string{"1.2.3.4", "5.6.7.8"},
+			want:     []string{"1.2.3.4", "5.6.7.8"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := dedupAppend(tt.existing, tt.extra)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

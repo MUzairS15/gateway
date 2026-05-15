@@ -104,6 +104,11 @@ func UpdateGatewayStatusProgrammedCondition(gw *gwapiv1.Gateway, svc *corev1.Ser
 					addresses = append(addresses, nodeAddresses.IPv6...)
 				}
 			}
+			// ExternalIPs are valid reachable IPs for any service type.
+			// Append them to addresses collected above, deduplicating as needed.
+			if len(svc.Spec.ExternalIPs) > 0 {
+				addresses = dedupAppend(addresses, svc.Spec.ExternalIPs)
+			}
 		}
 
 		gw.Status.Addresses = buildGatewayAddresses(addresses, hostnames)
@@ -241,6 +246,37 @@ func filterNoneClusterIPs(clusterIPs []string) []string {
 		}
 	}
 	return out
+}
+
+// dedupAppend appends items from extra to existing, skipping duplicates and empty strings.
+// Preserves order: existing entries first, then new unique entries from extra.
+func dedupAppend(existing, extra []string) []string {
+	if len(extra) == 0 {
+		return existing
+	}
+	seen := make(map[string]struct{}, len(existing)+len(extra))
+	result := make([]string, 0, len(existing)+len(extra))
+
+	// Add non-empty items from existing
+	for _, ip := range existing {
+		if ip != "" {
+			if _, exists := seen[ip]; !exists {
+				result = append(result, ip)
+				seen[ip] = struct{}{}
+			}
+		}
+	}
+
+	// Add non-empty items from extra
+	for _, ip := range extra {
+		if ip != "" {
+			if _, exists := seen[ip]; !exists {
+				result = append(result, ip)
+				seen[ip] = struct{}{}
+			}
+		}
+	}
+	return result
 }
 
 // buildGatewayAddresses creates a status address slice from IP and hostname slices.
